@@ -2,11 +2,10 @@
 
 Shows a letter for the player to sign, reads their hand from the webcam, and
 moves on once the sign is recognized. MediaPipe extracts hand landmarks from
-each frame and a Keras model trained by get_training.py classifies them.
+each frame and a Keras model trained by training/train_model.py classifies them.
 
-Requires asl_tracker_lm.keras, hand_landmarker.task, ding.wav and the
-png_letters folder in the working directory. Windows only: it relies on
-DirectShow, winsound, the Win32 API and the Segoe UI fonts.
+Loads its models from models/ and its sound and pictures from assets/. Windows
+only: it relies on DirectShow, winsound, the Win32 API and the Segoe UI fonts.
 
 Usage:
     python asl_tracker.py
@@ -21,19 +20,25 @@ import numpy as np
 import tensorflow as tf
 import random
 import winsound
+from pathlib import Path
 
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 from PIL import Image, ImageDraw, ImageFont
 
+# Resolved from this file so the game can be started from any directory.
+PROJECT_DIR = Path(__file__).resolve().parent
+MODELS_DIR = PROJECT_DIR / "models"
+ASSETS_DIR = PROJECT_DIR / "assets"
+
 # ---------- Camera and models ----------
 capture = cv.VideoCapture(0, cv.CAP_DSHOW)
 
-model = tf.keras.models.load_model("asl_tracker_lm.keras")
+model = tf.keras.models.load_model(MODELS_DIR / "asl_tracker_lm.keras")
 
-# Must use the same model file and settings as get_data.py so that live landmarks
+# Must use the same model file and settings as training/get_data.py so that live landmarks
 # match the data the classifier was trained on.
-with open("hand_landmarker.task", "rb") as f:
+with open(MODELS_DIR / "hand_landmarker.task", "rb") as f:
     model_bytes = f.read()
 
 hands = vision.HandLandmarker.create_from_options(
@@ -44,7 +49,7 @@ hands = vision.HandLandmarker.create_from_options(
     )
 )
 
-# Index order must match the class indices assigned in get_data.py.
+# Index order must match the class indices assigned in training/get_data.py.
 labels = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "del", "nothing", "space"]
 # Subset of letters used in the game.
 valid_labels = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "K", "L", "O", "P", "Q", "R", "V", "W", "Y"]
@@ -78,7 +83,7 @@ def play_sound(file):
     Args:
         file: Path to the WAV file.
     """
-    winsound.PlaySound(file, winsound.SND_FILENAME | winsound.SND_ASYNC)
+    winsound.PlaySound(str(file), winsound.SND_FILENAME | winsound.SND_ASYNC)
 
 # ---------- Window layout ----------
 WINDOW_NAME = "ASL Tracker"
@@ -119,7 +124,7 @@ FONT_LETTER = load_font("segoeuib.ttf", 170)
 
 # Loaded once at startup to avoid reading from disk during the video loop.
 letter_images = {
-    letter: Image.open("png_letters/" + letter + ".png").convert("RGB").resize((px(312), px(208)))
+    letter: Image.open(ASSETS_DIR / "letters" / (letter + ".png")).convert("RGB").resize((px(312), px(208)))
     for letter in valid_labels
 }
 
@@ -248,7 +253,7 @@ while True:
                         incorrect_frames = 0
                         consecutive_letters = 0
                         letter_to_show = valid_labels[0]
-                        play_sound("ding.wav")
+                        play_sound(ASSETS_DIR / "ding.wav")
             else:
                 consecutive_letters = 0
                 previous_frame_letter = predicted_letter
