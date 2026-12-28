@@ -3,6 +3,8 @@
 Practice the American Sign Language alphabet with your webcam. The game shows a
 letter, watches your hand, and moves on when you sign it correctly.
 
+![ASL Alphabet Quiz showing a hand signing B beside the target letter, hint picture and score](assets/screenshot.png)
+
 - Recognizes signs live using MediaPipe hand landmarks and a small neural network
 - Shows a picture of the sign if you need a hint
 - Keeps score: letters solved after the hint appears don't add to it
