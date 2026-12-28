@@ -1,3 +1,4 @@
+# Import necessary libraries
 import cv2 as cv
 import mediapipe as mp
 import numpy as np
@@ -6,22 +7,27 @@ import random
 import threading
 import os
 
+# Sound effects
 from playsound3 import playsound 
 
+# Constants
 IMAGE_SIZE = 300
 OFFSET = 10
-
+# Activates web cam camera
 capture = cv.VideoCapture(0, cv.CAP_DSHOW)
-
+# Pre loads trained model
 model = tf.keras.models.load_model("asl_tracker_lm.keras")
 
+# Sets up media pipe hand recognizer
 mp_hands = mp.solutions.hands
 hands = mp_hands.Hands(static_image_mode=True, max_num_hands=1)
 mp_drawing = mp.solutions.drawing_utils
 
 labels = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "del", "nothing", "space"]
+# Only recognizes letters that don't require movement
 valid_labels = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "K", "L", "O", "P", "Q", "R", "V", "W", "Y"]
 
+# Uses the model to predict the closest hand sign that matches the user's one
 def predict_letter(landmarks):
     if landmarks is not None:
         prediction = model.predict(landmarks)
@@ -45,12 +51,13 @@ def play_sound(file):
 
     threading.Thread(target=_play, daemon=True).start()
 
+# Gets given letter image
 def get_letter_image(letter):
     path = "png_letters/"
     for file_name in os.listdir(path):
         if letter == os.path.splitext(file_name)[0]: 
             return cv.imread(path + file_name)
-        
+    
 def overlay_image(frame, overlay, x, y):
     h, w = overlay.shape[:2]
     frame[y: y+h, x: x+ w] = overlay 
