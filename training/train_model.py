@@ -2,18 +2,24 @@
 
 Reads the landmarks and labels produced by get_data.py, trains a small dense
 network, reports its accuracy on held-out data, and saves it as
-asl_tracker_lm.keras for asl_tracker.py. An existing model is overwritten.
+models/asl_tracker_lm.keras for asl_tracker.py. An existing model is overwritten.
 
 Usage:
-    python get_training.py
+    python training/train_model.py
 """
+
+from pathlib import Path
 
 import tensorflow as tf
 from sklearn.model_selection import train_test_split
 import numpy as np 
 
-X_data = np.load("train_landmarks.npy")
-Y_data = np.load("train_labels.npy")
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_DIR / "data"
+MODEL_PATH = PROJECT_DIR / "models" / "asl_tracker_lm.keras"
+
+X_data = np.load(DATA_DIR / "train_landmarks.npy")
+Y_data = np.load(DATA_DIR / "train_labels.npy")
 
 print("Data shape:", X_data.shape, "Labels shape:", Y_data.shape)
 
@@ -56,4 +62,4 @@ test_loss, test_accuracy = model.evaluate(X_test, y_test, verbose=0)
 print(f"Final test accuracy: {test_accuracy:.2%}")
 print(f"Final test loss: {test_loss:.4f}")
 
-model.save("asl_tracker_lm.keras")
+model.save(MODEL_PATH)

@@ -1,10 +1,10 @@
 """Extract hand landmarks from the ASL Alphabet dataset.
 
 Downloads the dataset from Kaggle, runs MediaPipe's HandLandmarker on every
-image, and saves the results for get_training.py. Images in which no hand is
+image, and saves the results for train_model.py. Images in which no hand is
 detected are skipped.
 
-Outputs:
+Outputs, written to data/:
     train_landmarks.npy: Array of shape (N, 63) with the x, y and z values of
         the 21 landmarks for each detected hand.
     train_labels.npy: Array of shape (N,) with the matching class indices.
@@ -12,13 +12,14 @@ Outputs:
         data, kept in case the run is interrupted.
 
 Usage:
-    python get_data.py
+    python training/get_data.py
 """
 
 import os
 import threading
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 import cv2 as cv
 import kagglehub
@@ -32,11 +33,16 @@ MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
     "hand_landmarker/float16/1/hand_landmarker.task"
 )
-MODEL_PATH = "hand_landmarker.task"
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_DIR / "data"
+MODEL_PATH = PROJECT_DIR / "models" / "hand_landmarker.task"
 NUM_WORKERS = 5  # Adjust to suit the CPU.
 
+# The data folder is not tracked by Git, so a fresh clone does not include it.
+DATA_DIR.mkdir(exist_ok=True)
+
 # The Tasks API does not bundle a model, so fetch it on the first run.
-if not os.path.exists(MODEL_PATH):
+if not MODEL_PATH.exists():
     print("Downloading hand landmarker model...")
     urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
 
@@ -125,14 +131,14 @@ try:
                 labels_out.append(lbl)
 
             if i % 1000 == 0:
-                np.save("landmarks_partial.npy", np.array(landmarks))
-                np.save("labels_partial.npy", np.array(labels_out))
+                np.save(DATA_DIR / "landmarks_partial.npy", np.array(landmarks))
+                np.save(DATA_DIR / "labels_partial.npy", np.array(labels_out))
                 tqdm.write(f"Saved checkpoint at {i} images")
 finally:
     for landmarker in all_landmarkers:
         landmarker.close()
 
-np.save("train_landmarks.npy", np.array(landmarks))
-np.save("train_labels.npy", np.array(labels_out))
+np.save(DATA_DIR / "train_landmarks.npy", np.array(landmarks))
+np.save(DATA_DIR / "train_labels.npy", np.array(labels_out))
 
 print(f"Finished: hands detected in {len(landmarks)} of {len(filepaths)} images.")
