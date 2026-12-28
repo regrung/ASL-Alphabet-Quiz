@@ -1,16 +1,54 @@
+"""Extract hand landmarks from the ASL Alphabet dataset.
+
+Downloads the dataset from Kaggle, runs MediaPipe's HandLandmarker on every
+image, and saves the results for get_training.py. Images in which no hand is
+detected are skipped.
+
+Outputs:
+    train_landmarks.npy: Array of shape (N, 63) with the x, y and z values of
+        the 21 landmarks for each detected hand.
+    train_labels.npy: Array of shape (N,) with the matching class indices.
+    landmarks_partial.npy, labels_partial.npy: Periodic checkpoints of the same
+        data, kept in case the run is interrupted.
+
+Usage:
+    python get_data.py
+"""
+
 import os
+import threading
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 import cv2 as cv
+import kagglehub
 import mediapipe as mp
 import numpy as np
-import kagglehub
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from mediapipe.tasks import python as mp_python
+from mediapipe.tasks.python import vision
 from tqdm import tqdm
 
-drawing_utils = mp.solutions.drawing_utils
+MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
+    "hand_landmarker/float16/1/hand_landmarker.task"
+)
+MODEL_PATH = "hand_landmarker.task"
+NUM_WORKERS = 5  # Adjust to suit the CPU.
+
+# The Tasks API does not bundle a model, so fetch it on the first run.
+if not os.path.exists(MODEL_PATH):
+    print("Downloading hand landmarker model...")
+    urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
+
+# Loading from bytes avoids MediaPipe's path-handling issues on Windows.
+with open(MODEL_PATH, "rb") as f:
+    MODEL_BYTES = f.read()
 
 path = kagglehub.dataset_download("grassknoted/asl-alphabet")
-train_dir = os.path.join(path, "asl_alphabet_train/asl_alphabet_train")
+train_dir = os.path.join(path, "asl_alphabet_train", "asl_alphabet_train")
 
+# Sorting keeps class indices stable between runs. The label list in
+# asl_tracker.py relies on this order.
 classes = sorted(os.listdir(train_dir))
 class_to_idx = {cls: i for i, cls in enumerate(classes)}
 
@@ -24,45 +62,77 @@ for cls in classes:
 
 print(f"Total images: {len(filepaths)}")
 
+# Landmarkers are costly to create, so each worker thread keeps its own and reuses it.
+# They are also tracked in a list so the main thread can close them.
+thread_local = threading.local()
+all_landmarkers = []
+
+
+def init_worker():
+    """Create the landmarker for the current worker thread."""
+    options = vision.HandLandmarkerOptions(
+        base_options=mp_python.BaseOptions(model_asset_buffer=MODEL_BYTES),
+        running_mode=vision.RunningMode.IMAGE,
+        num_hands=1,
+    )
+    thread_local.landmarker = vision.HandLandmarker.create_from_options(options)
+    all_landmarkers.append(thread_local.landmarker)
+
+
 def process_image(filepath, label):
+    """Extract the landmarks of the hand in an image.
+
+    Args:
+        filepath: Path to the image file.
+        label: Class index of the image.
+
+    Returns:
+        A (landmarks, label) tuple, where landmarks is a flat list of 63 values.
+        Both are None if the image is unreadable or contains no detectable hand.
+    """
     image = cv.imread(filepath)
     if image is None:
         return None, None
 
-    mp_hands = mp.solutions.hands
-    hands = mp_hands.Hands(static_image_mode=True, max_num_hands=1)
-    image = cv.cvtColor(image, cv.COLOR_BGR2RGB)  # MediaPipe expects RGB
+    image = cv.cvtColor(image, cv.COLOR_BGR2RGB)
+    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image)
 
-    results = hands.process(image)
-    hands.close()
+    result = thread_local.landmarker.detect(mp_image)
+    if not result.hand_landmarks:
+        return None, None
 
-    if results.multi_hand_landmarks:
-        for hand_landmarks in results.multi_hand_landmarks:
-            lm = []
-            for point in hand_landmarks.landmark:
-                lm.extend([point.x, point.y, point.z])
-            return lm, label
-    return None, None
+    lm = []
+    for point in result.hand_landmarks[0]:
+        lm.extend([point.x, point.y, point.z])
+    return lm, label
+
 
 landmarks = []
 labels_out = []
 
-with ThreadPoolExecutor(max_workers=5) as executor:  # adjust for your CPU
-    futures = [executor.submit(process_image, fp, lbl) for fp, lbl in zip(filepaths, labels)]
+try:
+    with ThreadPoolExecutor(max_workers=NUM_WORKERS, initializer=init_worker) as executor:
+        futures = [
+            executor.submit(process_image, fp, lbl)
+            for fp, lbl in zip(filepaths, labels)
+        ]
 
-    for i, f in enumerate(tqdm(as_completed(futures), total=len(futures))):
-        lm, lbl = f.result()
-        if lm is not None:
-            landmarks.append(lm)
-            labels_out.append(lbl)
+        # Results arrive in completion order, so each one carries its own label.
+        for i, future in enumerate(tqdm(as_completed(futures), total=len(futures)), start=1):
+            lm, lbl = future.result()
+            if lm is not None:
+                landmarks.append(lm)
+                labels_out.append(lbl)
 
-        # Save progress every 1000
-        if i % 1000 == 0 and i > 0:
-            np.save("landmarks_partial.npy", np.array(landmarks))
-            np.save("labels_partial.npy", np.array(labels_out))
-            print(f"✅ Saved checkpoint at {i} images")
+            if i % 1000 == 0:
+                np.save("landmarks_partial.npy", np.array(landmarks))
+                np.save("labels_partial.npy", np.array(labels_out))
+                tqdm.write(f"Saved checkpoint at {i} images")
+finally:
+    for landmarker in all_landmarkers:
+        landmarker.close()
 
 np.save("train_landmarks.npy", np.array(landmarks))
 np.save("train_labels.npy", np.array(labels_out))
 
-print("🎉 Finished landmark extraction and saved all data.")
+print(f"Finished: hands detected in {len(landmarks)} of {len(filepaths)} images.")

@@ -1,14 +1,17 @@
+"""Train an image-based ASL letter classifier (superseded).
+
+An earlier approach that trains a convolutional network directly on the ASL
+Alphabet images and saves it as asl_tracker.keras. The current version trains on
+hand landmarks instead; see get_data.py and get_training.py.
+
+Usage:
+    python training.py
+"""
+
 import tensorflow as tf
-from tensorflow.keras.preprocessing.image import ImageDataGenerator
-import matplotlib.pyplot as plt
-import numpy as np
-import cv2
 import os
-import math
-import random
 import kagglehub
 
-# Download latest version
 path = kagglehub.dataset_download("grassknoted/asl-alphabet")
 
 image_size = (64,64)
@@ -16,6 +19,7 @@ batch_size = 32
 
 train_dir = os.path.join(path, "asl_alphabet_train/asl_alphabet_train")
 
+# Both subsets must use the same seed and split so that they do not overlap.
 train_gen = tf.keras.utils.image_dataset_from_directory(
     train_dir,
     image_size=image_size,
@@ -34,41 +38,13 @@ test_gen = tf.keras.utils.image_dataset_from_directory(
     seed=42
 )
 
-total_batches = tf.data.experimental.cardinality(train_gen).numpy()
-subset_batches = math.floor(total_batches * 0.4)
-
-small_train = train_gen.take(subset_batches)
-
+# Random variations help the model generalize. Active only during training.
 data_augmentation = tf.keras.Sequential([
     tf.keras.layers.RandomRotation(0.1),
     tf.keras.layers.RandomZoom(0.1),
     tf.keras.layers.RandomContrast(0.1),
     tf.keras.layers.RandomTranslation(0.1, 0.1),
 ])
-
-# for images, labels in train_gen.take(1):
-#     img = images[0].numpy().astype("uint8")
-#     label = labels[0].numpy()
-
-#     plt.imshow(img)
-#     plt.title(f"Label: {label}")
-#     plt.axis("off")
-#     plt.show()
-
-#     img = images[22].numpy().astype("uint8")
-#     label = labels[22].numpy()
-
-#     plt.imshow(img)
-#     plt.title(f"Label: {label}")
-#     plt.axis("off")
-#     plt.show()
-
-# base_model = tf.keras.applications.MobileNetV2(
-#     input_shape=(100,100,3),
-#     include_top=False,
-#     weights="imagenet"
-# )
-# base_model.trainable = False
 
 model = tf.keras.Sequential([
     tf.keras.layers.Input(shape=(64, 64, 3)),
@@ -85,13 +61,12 @@ model = tf.keras.Sequential([
     tf.keras.layers.MaxPooling2D(2,2),
 
     tf.keras.layers.Flatten(),
-    # base_model,
-    # tf.keras.layers.GlobalAveragePooling2D(),
     tf.keras.layers.Dense(256, activation="relu", kernel_regularizer=tf.keras.regularizers.l2(0.001)),
     tf.keras.layers.Dropout(0.5),
     tf.keras.layers.Dense(29, activation="softmax")
 ])
 
+# Stop once validation loss stalls, and keep the best weights seen.
 callback = tf.keras.callbacks.EarlyStopping(
     monitor="val_loss", patience=5, restore_best_weights=True
 )
